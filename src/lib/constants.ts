@@ -13,9 +13,9 @@ export const PLANS: Record<Plan, PlanData> = {
   FREE: {
     title: "Free",
     price: 0,
-    maxDocs: 3,
-    maxPagesPerDoc: 10,
-    maxFileSizePerDoc: "8MB",
+    maxDocs: 300,
+    maxPagesPerDoc: 1000,
+    maxFileSizePerDoc: "800MB",
     maxCollaboratorsPerDoc: 0,
   },
 

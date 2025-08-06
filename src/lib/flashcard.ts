@@ -1,6 +1,7 @@
-import { fireworksOld as fireworks } from "@/lib/fireworks";
+import { env } from "@/env.mjs";
 import { PDFLoader } from "langchain/document_loaders/fs/pdf";
 import { RecursiveCharacterTextSplitter } from "langchain/text_splitter";
+import OpenAI from "openai";
 
 export const generateFlashcards = async (
   fileUrl: string,
@@ -25,57 +26,74 @@ export const generateFlashcards = async (
   });
 
   const splitDocs = await textSplitter.splitDocuments(pageLevelDocs);
-  const docContents = splitDocs.map((doc) => {
+  let docContents = splitDocs.map((doc) => {
     return doc.pageContent.replace(/\n/g, " ");
   });
 
-  const res = await Promise.allSettled(
-    docContents.map(async (doc) => {
-      return fireworks.chat.completions.create({
-        model: "accounts/fireworks/models/mixtral-8x7b-instruct-hf",
-        max_tokens: 2048,
+  // Randomly select chunks if we have too many
+  if (docContents.length > 10) {
+    const indexSet = new Set<number>();
+    while (indexSet.size < 10) {
+      const randomIndex = Math.floor(Math.random() * docContents.length);
+      indexSet.add(randomIndex);
+    }
+    docContents = Array.from(indexSet).map(i => docContents[i]);
+  }
 
+  // Generate flashcard Q&A using OpenAI chat completion
+  const openai = new OpenAI({ apiKey: env.OPENAI_API_KEY });
+  console.log("Generating flashcards from", docContents.length, "text chunks");
+  
+  const res = await Promise.allSettled(
+    docContents.map((content) =>
+      openai.chat.completions.create({
+        model: "gpt-3.5-turbo",
+        max_tokens: 2048,
+        response_format: { type: "json_object" },
         messages: [
           {
             role: "system",
-            content: `You're using an advanced AI assistant capable of creating flashcards efficiently. Your task is to generate clear and concise question-answer pairs based on provided text.
-          Each question should have a straightforward answer and be self-contained. Limit your questions to a maximum of two per text segment. Avoid adding explanations or apologies. If you encounter difficulty creating a question, you can skip it.
-          Please provide the output in JSON Array format, with each question as a key and its corresponding answer as the value. Strictly adhere to this format to ensure successful completion of the task.`,
+            content: `You are an AI assistant that generates question-answer pairs from text. Provide up to two concise Q&A pairs per input segment in a JSON array where each element is an object with { "question", "answer" }. Ensure valid JSON format with no extra commentary. Example: [{"question":"What is AI?","answer":"Artificial Intelligence"}]`,
           },
           {
             role: "user",
-            content: `Create question-answer pairs for the following text:\n\n ${doc}`,
+            content: `Create question-answer pairs for the following text:\n\n${content}`,
           },
         ],
-      });
-    }),
+      }),
+    ),
   );
+  // console.log("🚀 ~ generateFlashcards ~ res:", res)
+  res.map(ele => console.log(ele?.value.choices[0]?.message.content))
 
   const newRes = res.map((item) =>
     item.status === "fulfilled"
       ? item.value.choices[0]?.message.content?.replaceAll("\n", "")
       : "",
   );
+  console.log("🚀 ~ generateFlashcards ~ newRes:", newRes)
 
   const formatted = newRes.map((item) => {
     if (!item) {
-      return "";
+      return [];
     }
-
+    
     try {
-      return JSON.parse(item);
+      // Handle both array and object formats
+      // console.log("🚀 ~ generateFlashcards ~ formatted:", formatted)
+      const parsed = JSON.parse(item);
+      return parsed;
+      // return Array.isArray(parsed) ? parsed : parsed.pairs || [];
     } catch (err: any) {
-      console.log(err.message);
-      return "";
+      console.error("JSON parse error:", err.message, "Content:", item);
+      return [];
     }
   });
 
   const flatArr: FlashcardType[] = formatted.flat().filter((item) => {
-    if (!item.question || !item.answer) {
-      return false;
-    }
-    return true;
+    return item && item.question && item.answer;
   });
+  
   return flatArr;
 };
 
